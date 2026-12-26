@@ -1,0 +1,25 @@
+# Dependencies & build output
+ui/node_modules/
+ui/dist/
+ui/.vite/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Runtime state, DBs, tokens, backups
+*.db
+*.db-shm
+*.db-wal
+*.tok
+*.token
+*.sock
+*.bak
+*.log
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,20 @@
+[Unit]
+Description=Ironward Exact-Second Website & App Blocker Daemon
+After=network-online.target systemd-resolved.service
+Wants=systemd-resolved.service
+
+[Service]
+Type=simple
+User=root
+Environment=IRONWARD_USER=__IRONWARD_USER__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/ironward/daemon/ironward_daemon.py
+Restart=always
+RestartSec=1
+RuntimeDirectory=ironward
+RuntimeDirectoryMode=0755
+StateDirectory=ironward
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

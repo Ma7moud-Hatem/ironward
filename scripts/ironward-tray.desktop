@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Ironward Tray
+Comment=System tray countdown and panic lock indicator for Ironward
+Exec=/usr/bin/python3 /opt/ironward/tray/ironward_tray.py
+Icon=/opt/ironward/extension/chrome/icon48.svg
+Terminal=false
+Type=Application
+X-GNOME-Autostart-enabled=true

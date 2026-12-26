@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Ironward
+Comment=Exact-to-the-second website and desktop app blocker
+Exec=/usr/local/bin/ironward ui
+Icon=/opt/ironward/extension/chrome/icon48.svg
+Terminal=false
+Type=Application
+Categories=Utility;Security;
+StartupWMClass=Ironward

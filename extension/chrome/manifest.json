@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Ironward Instant Guard",
+  "version": "1.0.0",
+  "description": "Closes blocked tabs at T=0 and enforces URL path and keyword rules synchronized with Ironward daemon.",
+  "permissions": [
+    "tabs",
+    "webNavigation",
+    "nativeMessaging",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "service_worker.js"
+  },
+  "incognito": "spanning",
+  "icons": {
+    "48": "icon48.svg",
+    "128": "icon48.svg"
+  }
+}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#0B0E12" stroke="#2A3444" stroke-width="4"/>
+  <!-- Outer precision octagonal aperture -->
+  <path d="M40 20 H88 L108 40 V88 L88 108 H40 L20 88 V40 Z" fill="#121720" stroke="#3D4B61" stroke-width="3.5"/>
+  <!-- Vertical ironward gate bars (left & right pillars) -->
+  <path d="M40 36 V92" stroke="#E6ECF5" stroke-width="8" stroke-linecap="square"/>
+  <path d="M88 36 V92" stroke="#E6ECF5" stroke-width="8" stroke-linecap="square"/>
+  <!-- Central interlocking V-gate -->
+  <path d="M40 52 L64 78 L88 52" stroke="#22C98A" stroke-width="7.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Horizontal brass deadbolt crossbar sealing the aperture -->
+  <rect x="28" y="60" width="72" height="10" rx="2" fill="#F0A83A"/>
+  <!-- Center precision key notch -->
+  <rect x="60" y="34" width="8" height="22" rx="1.5" fill="#F0A83A"/>
+</svg>

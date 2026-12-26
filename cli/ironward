@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Ironward CLI — talks directly to /run/ironward/daemon.sock (no heavy runtime)."""
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import termios
+import tty
+import urllib.parse
+from typing import Any, Dict, List, Optional
+
+
+DEFAULT_SOCKET = os.environ.get("IRONWARD_SOCKET", "/run/ironward/daemon.sock")
+DEFAULT_TOKEN = os.environ.get("IRONWARD_TOKEN", "/run/ironward/ui.token")
+DEFAULT_PORT = int(os.environ.get("IRONWARD_PORT", "47821"))
+
+
+def ipc_call(method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(10)
+    try:
+        sock.connect(DEFAULT_SOCKET)
+    except OSError as exc:
+        print(f"Error: cannot connect to Ironward daemon at {DEFAULT_SOCKET}: {exc}", file=sys.stderr)
+        print("Check: sudo systemctl status ironward", file=sys.stderr)
+        sys.exit(2)
+    req = json.dumps({"method": method, "path": path, "body": body or {}}) + "\n"
+    sock.sendall(req.encode("utf-8"))
+    buf = b""
+    while b"\n" not in buf:
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    sock.close()
+    if not buf:
+        print("Error: empty response from Ironward daemon.", file=sys.stderr)
+        sys.exit(2)
+    return json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
+
+
+def fmt_secs(secs: int) -> str:
+    secs = max(0, int(secs))
+    h, rem = divmod(secs, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h:d}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+def parse_duration(raw: str) -> int:
+    text = raw.strip().lower()
+    if ":" in text:
+        parts = text.split(":")
+        if len(parts) == 2:
+            return int(parts[0]) * 60 + int(parts[1])
+        if len(parts) == 3:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+    if text.endswith("s"):
+        return int(text[:-1])
+    if text.endswith("m"):
+        return int(text[:-1]) * 60
+    if text.endswith("h"):
+        return int(text[:-1]) * 3600
+    # Bare integer defaults to minutes for convenience
+    return int(text) * 60
+
+
+def cmd_status(_args: argparse.Namespace) -> None:
+    res = ipc_call("GET", "/api/state")
+    if res["status"] != 200:
+        print(res["data"].get("error", "Error"), file=sys.stderr)
+        sys.exit(1)
+    st = res["data"]
+    s = st["summary"]
+    now = st["server_now_ms"]
+    unlocks = st["active_unlocks"]
+    print(f"Ironward v{st['version']}  |  Layers: {s['layers_live']}/{s['layers_total']} live  |  Streak: {fmt_secs(s['current_streak_secs'])}")
+    if st.get("strict_locks"):
+        for sl in st["strict_locks"]:
+            rem = (sl["expires_at_ms"] - now) // 1000
+            print(f"  [STRICT LOCK] {sl['label']} — {fmt_secs(rem)} remaining")
+    if unlocks:
+        print("\nActive unlocks:")
+        for u in unlocks:
+            rem = (u["expires_at_ms"] - now) // 1000
+            print(f"  • {u['label']} ({u['group_id']}): {fmt_secs(rem)} left  [id={u['id']}]")
+    print("\nGroups:")
+    for g in st["groups"]:
+        tag = "STRICT" if g["is_strict"] else ("UNLOCKED" if g["is_unlocked"] else "GUARDED")
+        print(f"  [{tag:8}] {g['name']:<14} ({g['enabled_count']}/{g['total_count']} active rules)")
+
+
+def cmd_panic(_args: argparse.Namespace) -> None:
+    res = ipc_call("POST", "/api/panic")
+    d = res["data"]
+    print(f"PANIC LOCK ENGAGED — cleared {d.get('cleared', 0)} unlock(s), terminated {d.get('sockets_killed', 0)} socket group(s).")
+
+
+def cmd_lock(args: argparse.Namespace) -> None:
+    if args.target == "all":
+        cmd_panic(args)
+        return
+    res = ipc_call("POST", "/api/lock", {"group_id": args.target})
+    if res["status"] != 200:
+        print(res["data"].get("error", "Failed"), file=sys.stderr)
+        sys.exit(1)
+    print(f"Locked {args.target}.")
+
+
+def cmd_unlock(args: argparse.Namespace) -> None:
+    dur = parse_duration(args.duration)
+    scope = "group" if args.group else "rule"
+    target = args.target
+    if not args.group:
+        # Resolve friendly domain/label to rule ID if possible
+        st = ipc_call("GET", "/api/state")["data"]
+        matched_id = None
+        matched_scope = "rule"
+        low = target.lower()
+        for g in st["groups"]:
+            if g["id"].lower() == low or g["name"].lower() == low:
+                matched_id = g["id"]
+                matched_scope = "group"
+                break
+            for r in g["rules"]:
+                if r["id"] == target or r["pattern"].lower() == low or r["label"].lower() == low:
+                    matched_id = r["id"]
+                    matched_scope = "rule"
+                    break
+            if matched_id:
+                break
+        if matched_id:
+            target = matched_id
+            scope = matched_scope
+
+    ch_res = ipc_call("POST", "/api/unlock/challenge", {"scope": scope, "target_id": target})
+    if ch_res["status"] != 200:
+        print(ch_res["data"].get("error", "Unlock denied."), file=sys.stderr)
+        sys.exit(1)
+    ch = ch_res["data"]
+    print(f"\n=== OATH GATE: {ch['label']} ({dur}s) ===")
+    print("Type the following oath manually (no paste):")
+    print(f">> {ch['phrase']}")
+    try:
+        typed = input("> ")
+    except (KeyboardInterrupt, EOFError):
+        print("\nAborted. Remains locked.")
+        sys.exit(1)
+
+    cf = ipc_call("POST", "/api/unlock/confirm", {
+        "scope": scope,
+        "target_id": target,
+        "nonce": ch["nonce"],
+        "typed_text": typed,
+        "duration_secs": dur,
+        "source": "cli",
+    })
+    if cf["status"] != 200:
+        print(cf["data"].get("error", "Denied."), file=sys.stderr)
+        sys.exit(1)
+    print(f"Unlocked {ch['label']} for {fmt_secs(dur)}. Hard lock at T=0.")
+
+
+def cmd_diag(_args: argparse.Namespace) -> None:
+    res = ipc_call("GET", "/api/diagnostics")
+    d = res["data"]
+    print(f"Ironward Diagnostics (root={d['root_active']}):")
+    for layer in d["layers"]:
+        mark = "OK  " if layer["ok"] else "WARN"
+        print(f"  [{mark}] {layer['name']:<26} {layer['detail']}")
+    probe = d.get("dns_probe") or {}
+    if probe.get("tested"):
+        print(f"  [DNS ] {probe['tested']} -> {probe.get('resolved_ips')} (blocked={probe.get('blocked_verified')})")
+    print(f"  [TRAY] connected={d['tray_connected']}")
+
+
+def cmd_ui(_args: argparse.Namespace) -> None:
+    # Reuse existing Ironward app window if wmctrl finds it
+    if shutil.which("wmctrl"):
+        out = subprocess.run(["wmctrl", "-l"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("utf-8", errors="ignore")
+        for line in out.splitlines():
+            if "Ironward" in line and " - " not in line:
+                win_id = line.split()[0]
+                subprocess.run(["wmctrl", "-ia", win_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+
+    token = ""
+    if os.path.isfile(DEFAULT_TOKEN):
+        with open(DEFAULT_TOKEN, "r", encoding="utf-8") as f:
+            token = f.read().strip()
+    url = f"http://127.0.0.1:{DEFAULT_PORT}/"
+    if token:
+        url += f"?token={urllib.parse.quote(token)}"
+
+    chrome = shutil.which("google-chrome") or shutil.which("chromium-browser") or shutil.which("chromium")
+    if chrome:
+        subprocess.Popen(
+            [chrome, f"--app={url}", "--class=Ironward", "--window-size=1320,860"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    else:
+        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="ironward", description="Ironward blocker CLI")
+    sub = parser.add_subparsers(dest="cmd")
+
+    sub.add_parser("status", help="Show guard status and active timers")
+    sub.add_parser("panic", help="Immediately lock all groups and kill active sessions")
+    p_lock = sub.add_parser("lock", help="Lock a group or all")
+    p_lock.add_argument("target", nargs="?", default="all")
+
+    p_unl = sub.add_parser("unlock", help="Timed oath unlock")
+    p_unl.add_argument("target", help="Domain, rule label, or group id")
+    p_unl.add_argument("duration", nargs="?", default="1m", help="e.g. 30s, 1m, 01:30, 5m")
+    p_unl.add_argument("--group", action="store_true")
+
+    sub.add_parser("diag", help="Run full layer integrity test")
+    sub.add_parser("ui", help="Open or focus the Ironward dashboard window")
+
+    args = parser.parse_args()
+    if args.cmd in (None, "status"):
+        cmd_status(args)
+    elif args.cmd == "panic":
+        cmd_panic(args)
+    elif args.cmd == "lock":
+        cmd_lock(args)
+    elif args.cmd == "unlock":
+        cmd_unlock(args)
+    elif args.cmd == "diag":
+        cmd_diag(args)
+    elif args.cmd == "ui":
+        cmd_ui(args)
+
+
+if __name__ == "__main__":
+    main()

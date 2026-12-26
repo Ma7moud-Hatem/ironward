@@ -157,7 +157,13 @@ export interface Challenge {
 }
 
 export type OathRequest =
-  | { mode: "unlock"; scope: "group" | "rule"; targetId: string }
+  | {
+      mode: "unlock";
+      scope: "group" | "rule";
+      targetId: string;
+      /** When triggered via toggle OFF on a rule, also let user opt into permanent disable */
+      allowDisable?: boolean;
+    }
   | {
       mode: "action";
       action:

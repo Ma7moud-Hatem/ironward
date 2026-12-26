@@ -28,7 +28,9 @@ export const OathModal: React.FC<OathModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const isUnlock = request.mode === "unlock";
+  const canTogglePermanent = request.mode === "unlock" && Boolean(request.allowDisable) && request.scope === "rule";
+  const [permanentDisable, setPermanentDisable] = useState(false);
+  const isUnlock = request.mode === "unlock" && !permanentDisable;
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [loadError, setLoadError] = useState("");
   const [durationSecs, setDurationSecs] = useState(60);
@@ -43,22 +45,35 @@ export const OathModal: React.FC<OathModalProps> = ({
   const readySoundPlayed = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const fetchChallenge = () => {
-    if (request.mode === "unlock") {
+  useEffect(() => {
+    setPermanentDisable(false);
+  }, [request]);
+
+  const fetchChallenge = (usePermanent = permanentDisable) => {
+    if (request.mode === "unlock" && !usePermanent) {
       return apiFetch<Challenge>("/api/unlock/challenge", {
         method: "POST",
         body: JSON.stringify({ scope: request.scope, target_id: request.targetId }),
       });
     }
+    if (request.mode === "unlock" && usePermanent) {
+      return apiFetch<Challenge>("/api/oath/challenge", {
+        method: "POST",
+        body: JSON.stringify({ action: "disable_rule", target_id: request.targetId }),
+      });
+    }
+    const actReq = request as Extract<OathRequest, { mode: "action" }>;
     return apiFetch<Challenge>("/api/oath/challenge", {
       method: "POST",
-      body: JSON.stringify({ action: request.action, target_id: request.targetId }),
+      body: JSON.stringify({ action: actReq.action, target_id: actReq.targetId }),
     });
   };
 
   useEffect(() => {
     let active = true;
-    fetchChallenge()
+    setTyped("");
+    setNotice("");
+    fetchChallenge(permanentDisable)
       .then((ch) => {
         if (!active) return;
         setChallenge(ch);
@@ -74,7 +89,7 @@ export const OathModal: React.FC<OathModalProps> = ({
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [request, permanentDisable]);
 
   useEffect(() => {
     const id = setInterval(() => setNowTick(Date.now()), 1000);
@@ -189,7 +204,7 @@ export const OathModal: React.FC<OathModalProps> = ({
     setSubmitting(true);
     setNotice("");
     try {
-      if (request.mode === "unlock") {
+      if (request.mode === "unlock" && !permanentDisable) {
         await apiFetch("/api/unlock/confirm", {
           method: "POST",
           body: JSON.stringify({
@@ -201,8 +216,18 @@ export const OathModal: React.FC<OathModalProps> = ({
             source: "ui",
           }),
         });
-        onSuccess(`${challenge.label} open for ${Math.round(durationSecs)}s. Hard lock at T=0.`);
-      } else {
+        onSuccess(`${challenge.label} open for ${formatMMSS(durationSecs)}. Hard lock at T=0.`);
+      } else if (request.mode === "unlock" && permanentDisable) {
+        await apiFetch(`/api/rules/${request.targetId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            enabled: false,
+            oath_nonce: challenge.nonce,
+            oath_text: typed,
+          }),
+        });
+        onSuccess(`${challenge.label} turned off.`);
+      } else if (request.mode === "action") {
         await apiFetch(request.retryPath, {
           method: request.retryMethod,
           body: JSON.stringify({
@@ -276,44 +301,71 @@ export const OathModal: React.FC<OathModalProps> = ({
         ) : (
           <>
             {/* Compact Target + Duration (zero filler text) */}
-            <div className="oath-meta-row" style={isUnlock ? undefined : { gridTemplateColumns: "1fr" }}>
+            <div className="oath-meta-row" style={isUnlock || canTogglePermanent ? undefined : { gridTemplateColumns: "1fr" }}>
               <div className="oath-box" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
                 <div style={{ fontFamily: "var(--font-display)", fontSize: 28, fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1.1 }}>
                   {challenge.label}
                 </div>
                 <span className="iw-badge neutral" style={{ color: "var(--text-primary)", padding: "5px 10px" }}>
                   <span className="iw-group-swatch" style={{ background: isUnlock ? "var(--grp-cobalt)" : "var(--red)" }} />
-                  {isUnlock ? challenge.group_name : request.actionLabel}
+                  {request.mode === "unlock"
+                    ? permanentDisable
+                      ? "Turn Off"
+                      : challenge.group_name
+                    : request.actionLabel}
                 </span>
               </div>
 
-              {isUnlock && (
-                <div className="oath-box" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-                  <div className="oath-dur-pills">
-                    {QUICK_PRESETS.filter((p) => p.secs <= maxSecs).map((p) => (
+              {(isUnlock || canTogglePermanent) && (
+                <div className="oath-box" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  {canTogglePermanent && (
+                    <div style={{ display: "flex", gap: 4, width: "100%", marginBottom: 4 }}>
                       <button
-                        key={p.secs}
                         type="button"
-                        className={`oath-dur-pill ${durationSecs === p.secs ? "selected" : ""}`}
-                        onClick={() => handleDurationPick(p.secs)}
+                        className={`oath-dur-pill ${!permanentDisable ? "selected" : ""}`}
+                        onClick={() => setPermanentDisable(false)}
                       >
-                        {p.label}
+                        Timed
                       </button>
-                    ))}
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <input
-                      type="text"
-                      value={customMMSS}
-                      onChange={(e) => handleCustomChange(e.target.value)}
-                      className="iw-input mono"
-                      style={{ width: 72, textAlign: "center", fontWeight: 600 }}
-                      aria-label="Custom duration MM:SS"
-                    />
-                    <span className="mono" style={{ fontSize: 11.5, color: "var(--amber-text)", whiteSpace: "nowrap" }}>
-                      → {relockTime}
-                    </span>
-                  </div>
+                      <button
+                        type="button"
+                        className={`oath-dur-pill ${permanentDisable ? "selected" : ""}`}
+                        style={permanentDisable ? { background: "var(--red-dim)", borderColor: "var(--red)", color: "var(--red-text)" } : undefined}
+                        onClick={() => setPermanentDisable(true)}
+                      >
+                        Off permanently
+                      </button>
+                    </div>
+                  )}
+                  {isUnlock && (
+                    <>
+                      <div className="oath-dur-pills">
+                        {QUICK_PRESETS.filter((p) => p.secs <= maxSecs).map((p) => (
+                          <button
+                            key={p.secs}
+                            type="button"
+                            className={`oath-dur-pill ${durationSecs === p.secs ? "selected" : ""}`}
+                            onClick={() => handleDurationPick(p.secs)}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <input
+                          type="text"
+                          value={customMMSS}
+                          onChange={(e) => handleCustomChange(e.target.value)}
+                          className="iw-input mono"
+                          style={{ width: 72, textAlign: "center", fontWeight: 600 }}
+                          aria-label="Custom duration MM:SS"
+                        />
+                        <span className="mono" style={{ fontSize: 11.5, color: "var(--amber-text)", whiteSpace: "nowrap" }}>
+                          → {relockTime}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>

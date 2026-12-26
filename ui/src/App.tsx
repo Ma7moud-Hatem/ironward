@@ -169,14 +169,24 @@ export const App: React.FC = () => {
   );
 
   const handleToggleRule = async (rule: Rule) => {
-    const body = { enabled: !rule.enabled };
+    if (rule.enabled) {
+      // Turning an active app/site off offers Timed Unblock (default) OR permanent disable
+      setOathRequest({
+        mode: "unlock",
+        scope: "rule",
+        targetId: rule.id,
+        allowDisable: true,
+      });
+      return;
+    }
+    const body = { enabled: true };
     const path = `/api/rules/${rule.id}`;
     try {
       await apiFetch(path, { method: "PATCH", body: JSON.stringify(body) });
-      showToast(`${rule.label} ${!rule.enabled ? "blocked" : "off"}`, "ok");
+      showToast(`${rule.label} blocked`, "ok");
       await refreshState();
     } catch (err: unknown) {
-      handleGuardedApiError(err, "PATCH", path, body, `Disable ${rule.label}`, `${rule.label} disabled.`);
+      handleGuardedApiError(err, "PATCH", path, body, `Enable ${rule.label}`, `${rule.label} blocked.`);
     }
   };
 

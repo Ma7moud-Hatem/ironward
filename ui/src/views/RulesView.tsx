@@ -108,14 +108,23 @@ export const RulesView: React.FC<RulesViewProps> = ({ state, onRefresh, onToast,
   };
 
   const toggleRule = async (r: Rule) => {
-    const body = { enabled: !r.enabled };
+    if (r.enabled) {
+      onRequestOath({
+        mode: "unlock",
+        scope: "rule",
+        targetId: r.id,
+        allowDisable: true,
+      });
+      return;
+    }
+    const body = { enabled: true };
     const path = `/api/rules/${r.id}`;
     try {
       await apiFetch(path, { method: "PATCH", body: JSON.stringify(body) });
-      onToast(`${r.label} ${!r.enabled ? "blocked" : "disabled"}`, "ok");
+      onToast(`${r.label} blocked`, "ok");
       await onRefresh();
     } catch (err: unknown) {
-      catchOathOrToast(err, "PATCH", path, body, `Disable ${r.label}`, `${r.label} disabled.`);
+      catchOathOrToast(err, "PATCH", path, body, `Enable ${r.label}`, `${r.label} blocked.`);
     }
   };
 

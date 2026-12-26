@@ -143,7 +143,7 @@ export const CommandView: React.FC<CommandViewProps> = ({
                       key={r.id}
                       className={`iw-rule-row ${isUnl ? "unlocked" : ""} ${!r.enabled ? "disabled" : ""}`}
                     >
-                      <div style={{ minWidth: 0, cursor: r.enabled && !isUnl && !g.is_strict && r.kind !== "app" ? "pointer" : "default" }}
+                      <div style={{ minWidth: 0, cursor: r.enabled && !isUnl && !g.is_strict ? "pointer" : "default" }}
                         onClick={() => {
                           if (r.enabled && !isUnl && !g.is_strict) onUnlockTarget("rule", r.id);
                         }}

@@ -249,6 +249,32 @@ class TestDaemonIntegration(unittest.TestCase):
                 )
                 self.assertEqual(s_ok, 200)
                 self.assertFalse(d.db.get_rule("r_whatsapp_web")["enabled"])
+
+                # Group rename & recolor require NO oath; delete group requires oath
+                s_ren, _ = loop.run_until_complete(
+                    d.dispatch_action("PATCH", "/api/groups/apps", {"name": "Distracting Apps", "color": "rose"})
+                )
+                self.assertEqual(s_ren, 200)
+                self.assertEqual(d.db.get_group("apps")["name"], "Distracting Apps")
+                self.assertEqual(d.db.get_group("apps")["color"], "rose")
+
+                s_del_no, d_del = loop.run_until_complete(
+                    d.dispatch_action("DELETE", "/api/groups/apps", {})
+                )
+                self.assertEqual(s_del_no, 403)
+                self.assertTrue(d_del.get("oath_required"))
+                self.assertEqual(d_del.get("action"), "delete_group")
+
+                # Delete with valid oath succeeds
+                _, ch_del = loop.run_until_complete(
+                    d.dispatch_action("POST", "/api/oath/challenge", {"action": "delete_group", "target_id": "apps"})
+                )
+                d.oath._challenges[ch_del["nonce"]]["created_mono"] -= 60.0
+                s_del_ok, _ = loop.run_until_complete(
+                    d.dispatch_action("DELETE", "/api/groups/apps", {"oath_nonce": ch_del["nonce"], "oath_text": ch_del["phrase"]})
+                )
+                self.assertEqual(s_del_ok, 200)
+                self.assertIsNone(d.db.get_group("apps"))
             finally:
                 d.db.close()
                 loop.close()

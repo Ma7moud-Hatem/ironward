@@ -871,6 +871,10 @@ class IronwardDaemon:
             is_strict, reason = evaluate_strict_state(gid, g["strict_only"], schedules, strict_locks, ts, dt)
             if is_strict and (body.get("enabled") is False or body.get("strict_only") is False):
                 return 403, {"error": reason}
+            if "name" in body and not str(body.get("name") or "").strip():
+                return 400, {"error": "Group name cannot be empty."}
+            if "color" in body and str(body["color"]) not in GROUP_COLORS:
+                body["color"] = g["color"]
             weakening_group = (
                 (body.get("enabled") is False and g["enabled"])
                 or (body.get("strict_only") is False and g["strict_only"])
@@ -941,6 +945,13 @@ class IronwardDaemon:
                 ok_oath, err_oath = self._check_action_oath("edit_rule", rid, body, settings)
                 if not ok_oath:
                     return 403, err_oath  # type: ignore
+            if "group_id" in body and body["group_id"] and str(body["group_id"]) != existing["group_id"]:
+                if not self.db.get_group(str(body["group_id"])):
+                    return 404, {"error": "Target group not found."}
+                if parent_g:
+                    is_strict, reason = evaluate_strict_state(parent_g["id"], parent_g["strict_only"], schedules, strict_locks, ts, dt)
+                    if is_strict:
+                        return 403, {"error": reason}
             if "pattern" in body and body["pattern"] is not None:
                 ok, norm, err = validate_rule_pattern(existing["kind"], str(body["pattern"]))
                 if not ok:

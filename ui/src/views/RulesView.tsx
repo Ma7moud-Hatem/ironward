@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { ApiError, apiFetch } from "../lib/api";
 import { AppState, Group, OathRequest, Rule } from "../lib/types";
-import { IconPlus, IconTrash } from "../components/Icons";
+import { IconEdit, IconPlus, IconTrash } from "../components/Icons";
 
 const COLOR_OPTIONS = ["cobalt", "copper", "teal", "rose", "ochre", "slate"];
 const COLOR_HEX: Record<string, string> = {
@@ -42,6 +42,16 @@ export const RulesView: React.FC<RulesViewProps> = ({ state, onRefresh, onToast,
   const [gName, setGName] = useState("");
   const [gColor, setGColor] = useState("cobalt");
   const [gOath, setGOath] = useState("والله العظيم انا واعي اني بفتح المجموعة دي");
+  const [editingGroup, setEditingGroup] = useState<{ id: string; name: string; color: string } | null>(null);
+  const [editingRule, setEditingRule] = useState<{
+    id: string;
+    label: string;
+    pattern: string;
+    oath_phrase: string;
+    group_id: string;
+    include_subdomains: boolean;
+    kind: Rule["kind"];
+  } | null>(null);
   const [procPicker, setProcPicker] = useState<Array<{ pattern: string; comm: string }>>([]);
   const [showProcs, setShowProcs] = useState(false);
 
@@ -124,10 +134,44 @@ export const RulesView: React.FC<RulesViewProps> = ({ state, onRefresh, onToast,
     const path = `/api/groups/${gid}`;
     try {
       await apiFetch(path, { method: "PATCH", body: JSON.stringify(patch) });
-      onToast("Group settings saved", "ok");
+      onToast("Group updated", "ok");
       await onRefresh();
     } catch (err: unknown) {
-      catchOathOrToast(err, "PATCH", path, patch as Record<string, unknown>, "Edit Group Policy", "Group settings saved.");
+      catchOathOrToast(err, "PATCH", path, patch as Record<string, unknown>, "Edit Group Policy", "Group updated.");
+    }
+  };
+
+  const deleteGroup = async (g: Group) => {
+    const path = `/api/groups/${g.id}`;
+    try {
+      await apiFetch(path, { method: "DELETE" });
+      onToast(`Deleted group ${g.name}`, "ok");
+      setSelectedGroupId("");
+      await onRefresh();
+    } catch (err: unknown) {
+      catchOathOrToast(err, "DELETE", path, {}, `Delete ${g.name}`, `Deleted group ${g.name}.`);
+    }
+  };
+
+  const saveEditedRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRule) return;
+    const patch = {
+      label: editingRule.label.trim() || editingRule.pattern.trim(),
+      pattern: editingRule.pattern.trim(),
+      oath_phrase: editingRule.oath_phrase.trim() || null,
+      group_id: editingRule.group_id,
+      include_subdomains: editingRule.include_subdomains,
+    };
+    const path = `/api/rules/${editingRule.id}`;
+    try {
+      await apiFetch(path, { method: "PATCH", body: JSON.stringify(patch) });
+      setEditingRule(null);
+      onToast("Rule updated", "ok");
+      await onRefresh();
+    } catch (err: unknown) {
+      setEditingRule(null);
+      catchOathOrToast(err, "PATCH", path, patch, `Edit ${patch.label}`, "Rule updated.");
     }
   };
 
@@ -231,24 +275,69 @@ export const RulesView: React.FC<RulesViewProps> = ({ state, onRefresh, onToast,
       </div>
 
       {/* Selected Group Details & Entries */}
-      {selectedGroup && (
+      {!selectedGroup ? (
+        <div className="iw-panel" style={{ padding: 32, display: "grid", placeItems: "center", color: "var(--text-muted)" }}>
+          <div style={{ textAlign: "center" }}>
+            <div style={{ marginBottom: 12 }}>No groups yet.</div>
+            <button className="iw-btn iw-btn-amber" disabled={locked} onClick={() => setShowNewGroup(true)}>
+              <IconPlus size={14} /> Create First Group
+            </button>
+          </div>
+        </div>
+      ) : (
         <div className="iw-panel" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <div>
-              <h2 style={{ margin: 0, fontFamily: "var(--font-display)", fontSize: 20, fontWeight: 600 }}>
-                {selectedGroup.name}
-              </h2>
-              <div className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
-                Default oath: <span dir="auto">{selectedGroup.oath_phrase}</span>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+              <span className="iw-group-swatch" style={{ width: 10, height: 10, background: selectedGroup.color_hex }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <h2 style={{ margin: 0, fontFamily: "var(--font-display)", fontSize: 20, fontWeight: 600 }}>
+                    {selectedGroup.name}
+                  </h2>
+                  <button
+                    type="button"
+                    className="iw-btn iw-btn-sm iw-btn-ghost"
+                    disabled={locked}
+                    title="Rename or recolor group"
+                    onClick={() =>
+                      setEditingGroup({
+                        id: selectedGroup.id,
+                        name: selectedGroup.name,
+                        color: selectedGroup.color,
+                      })
+                    }
+                  >
+                    <IconEdit size={13} />
+                  </button>
+                </div>
+                <div className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 3 }}>
+                  <span dir="auto">{selectedGroup.oath_phrase}</span>
+                </div>
               </div>
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <button
+                type="button"
+                className={`iw-toggle ${selectedGroup.enabled ? "on" : ""}`}
+                disabled={locked || (selectedGroup.is_strict && selectedGroup.enabled)}
+                title={selectedGroup.enabled ? "Disable entire group (oath required)" : "Enable group"}
+                onClick={() => updateGroup(selectedGroup.id, { enabled: !selectedGroup.enabled })}
+              />
               <button
                 className="iw-btn iw-btn-sm"
                 disabled={selectedGroup.is_strict}
                 onClick={() => onUnlockTarget("group", selectedGroup.id)}
               >
                 Unlock Group
+              </button>
+              <button
+                type="button"
+                className="iw-btn iw-btn-sm iw-btn-ghost"
+                disabled={locked || selectedGroup.is_strict}
+                title="Delete group (oath required)"
+                onClick={() => deleteGroup(selectedGroup)}
+              >
+                <IconTrash size={14} />
               </button>
             </div>
           </div>
@@ -422,6 +511,24 @@ export const RulesView: React.FC<RulesViewProps> = ({ state, onRefresh, onToast,
                   <button
                     className="iw-btn iw-btn-sm iw-btn-ghost"
                     disabled={locked || selectedGroup.is_strict}
+                    onClick={() =>
+                      setEditingRule({
+                        id: r.id,
+                        label: r.label,
+                        pattern: r.pattern,
+                        oath_phrase: r.oath_phrase || "",
+                        group_id: r.group_id,
+                        include_subdomains: r.include_subdomains,
+                        kind: r.kind,
+                      })
+                    }
+                    title="Edit rule"
+                  >
+                    <IconEdit size={13} />
+                  </button>
+                  <button
+                    className="iw-btn iw-btn-sm iw-btn-ghost"
+                    disabled={locked || selectedGroup.is_strict}
                     onClick={() => deleteRule(r)}
                     title="Delete rule"
                   >
@@ -431,6 +538,106 @@ export const RulesView: React.FC<RulesViewProps> = ({ state, onRefresh, onToast,
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Edit Group Modal (Rename / Recolor) */}
+      {editingGroup && (
+        <div className="iw-modal-bg" onClick={() => setEditingGroup(null)}>
+          <form
+            className="iw-modal"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!editingGroup.name.trim()) return;
+              await updateGroup(editingGroup.id, {
+                name: editingGroup.name.trim(),
+                color: editingGroup.color,
+              });
+              setEditingGroup(null);
+            }}
+          >
+            <h3 style={{ margin: 0, fontFamily: "var(--font-display)" }}>Edit Group</h3>
+            <input
+              className="iw-input"
+              placeholder="Group name"
+              value={editingGroup.name}
+              onChange={(e) => setEditingGroup({ ...editingGroup, name: e.target.value })}
+            />
+            <div style={{ display: "flex", gap: 8 }}>
+              {COLOR_OPTIONS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setEditingGroup({ ...editingGroup, color: c })}
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: 4,
+                    background: COLOR_HEX[c],
+                    border: editingGroup.color === c ? "2px solid #fff" : "1px solid transparent",
+                  }}
+                />
+              ))}
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="iw-btn" onClick={() => setEditingGroup(null)}>Cancel</button>
+              <button type="submit" className="iw-btn iw-btn-amber" disabled={!editingGroup.name.trim()}>Save</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Rule Modal */}
+      {editingRule && (
+        <div className="iw-modal-bg" onClick={() => setEditingRule(null)}>
+          <form className="iw-modal" onClick={(e) => e.stopPropagation()} onSubmit={saveEditedRule}>
+            <h3 style={{ margin: 0, fontFamily: "var(--font-display)" }}>Edit Rule</h3>
+            <input
+              className="iw-input"
+              placeholder="Label"
+              value={editingRule.label}
+              onChange={(e) => setEditingRule({ ...editingRule, label: e.target.value })}
+            />
+            <input
+              className="iw-input mono"
+              placeholder="Pattern"
+              value={editingRule.pattern}
+              onChange={(e) => setEditingRule({ ...editingRule, pattern: e.target.value })}
+            />
+            <select
+              className="iw-select"
+              value={editingRule.group_id}
+              onChange={(e) => setEditingRule({ ...editingRule, group_id: e.target.value })}
+            >
+              {state.groups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+            </select>
+            <input
+              className="iw-input"
+              dir="auto"
+              placeholder="Custom oath (blank = use group oath)"
+              value={editingRule.oath_phrase}
+              onChange={(e) => setEditingRule({ ...editingRule, oath_phrase: e.target.value })}
+            />
+            {editingRule.kind === "domain" && (
+              <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}>
+                <button
+                  type="button"
+                  className={`iw-toggle ${editingRule.include_subdomains ? "on" : ""}`}
+                  onClick={() =>
+                    setEditingRule({ ...editingRule, include_subdomains: !editingRule.include_subdomains })
+                  }
+                />
+                <span>Include subdomains</span>
+              </label>
+            )}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button type="button" className="iw-btn" onClick={() => setEditingRule(null)}>Cancel</button>
+              <button type="submit" className="iw-btn iw-btn-amber" disabled={!editingRule.pattern.trim()}>Save</button>
+            </div>
+          </form>
         </div>
       )}
 

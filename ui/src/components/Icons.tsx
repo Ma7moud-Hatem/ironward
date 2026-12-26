@@ -127,3 +127,10 @@ export const IconRefresh: React.FC<IconProps> = ({ size }) => (
     <path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7" />
   </svg>
 );
+
+export const IconEdit: React.FC<IconProps> = ({ size }) => (
+  <svg {...base(size)}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z" />
+  </svg>
+);
